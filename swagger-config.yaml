@@ -1,0 +1,5 @@
+url: "http://openapi-merge:3000/openapi-global.json"
+validatorUrl: null
+docExpansion: none
+defaultModelsExpandDepth: 1
+showRequestHeaders: true

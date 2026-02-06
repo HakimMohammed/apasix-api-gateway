@@ -1,0 +1,16 @@
+conf:
+    listen:
+        host: 0.0.0.0
+        port: 9000
+    allow_list:
+        - 0.0.0.0/0
+    etcd:
+        endpoints:
+            - "http://etcd:2379"
+
+authentication:
+    secret: "change-me-please"
+    expire_time: 3600
+    users:
+        - username: admin
+          password: admin

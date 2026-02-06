@@ -1,0 +1,164 @@
+name: apisix-gateway
+
+networks:
+  apisix-gateway:
+    driver: bridge
+
+volumes:
+  etcd_data:
+  library_data:
+  dealership_data:
+
+services:
+  # =========================
+  # ETCD (APISIX datastore)
+  # =========================
+  etcd:
+    image: bitnamilegacy/etcd:latest
+    container_name: etcd
+    environment:
+      ETCD_ENABLE_V2: "true"
+      ALLOW_NONE_AUTHENTICATION: "yes"
+      ETCD_ADVERTISE_CLIENT_URLS: "http://etcd:2379"
+      ETCD_LISTEN_CLIENT_URLS: "http://0.0.0.0:2379"
+    ports:
+      - "2379:2379"
+    networks:
+      - apisix-gateway
+    volumes:
+      - etcd_data:/bitnami/etcd
+    restart: unless-stopped
+
+  # =========================
+  # APISIX Gateway
+  # =========================
+  apisix:
+    image: apache/apisix:${APISIX_IMAGE_TAG:-3.1.0-debian}
+    container_name: apisix
+    depends_on:
+      - etcd
+    ports:
+      - "9080:9080"   # HTTP proxy
+      - "9443:9443"   # HTTPS proxy
+      - "9180:9180"   # Admin API
+    volumes:
+      - ./apisix_conf/config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    networks:
+      - apisix-gateway
+    restart: unless-stopped
+
+  # =========================
+  # APISIX Dashboard
+  # =========================
+  apisix-dashboard:
+    image: apache/apisix-dashboard:3.0.0-alpine
+    container_name: apisix-dashboard
+    restart: always
+    volumes:
+      - ./dashboard_conf/conf.yaml:/usr/local/apisix-dashboard/conf/conf.yaml
+    ports:
+      - "9000:9000"
+    networks:
+      - apisix-gateway
+    depends_on:
+      - apisix
+
+  # =========================
+  # Library Service Database
+  # =========================
+  postgres-library:
+    image: postgres:16-alpine
+    container_name: postgres-library
+    environment:
+      POSTGRES_DB: library_db
+      POSTGRES_USER: library_user
+      POSTGRES_PASSWORD: library_pass
+    volumes:
+      - library_data:/var/lib/postgresql/data
+    networks:
+      - apisix-gateway
+    restart: unless-stopped
+
+  # =========================
+  # Library Service
+  # =========================
+  library-service:
+    image: quarkus/library-service:latest
+    container_name: library-service
+    build:
+      context: library-service
+      dockerfile: src/main/docker/Dockerfile.jvm
+    environment:
+      DB_URL: jdbc:postgresql://postgres-library:5432/library_db
+      DB_USER: library_user
+      DB_PASSWORD: library_pass
+    depends_on:
+      - postgres-library
+    networks:
+      - apisix-gateway
+
+  # ==========================
+  # Dealership Service Database
+  # ==========================
+  postgres-dealership:
+    image: postgres:16-alpine
+    container_name: postgres-dealership
+    environment:
+      POSTGRES_DB: dealership_db
+      POSTGRES_USER: dealership_user
+      POSTGRES_PASSWORD: dealership_pass
+    volumes:
+      - dealership_data:/var/lib/postgresql/data
+    networks:
+      - apisix-gateway
+    restart: unless-stopped
+
+  # =========================
+  # Dealership Service
+  # =========================
+  dealership-service:
+    image: quarkus/dealership-service:latest
+    container_name: dealership-service
+    build:
+      context: dealership-service
+      dockerfile: src/main/docker/Dockerfile.jvm
+    environment:
+      DB_URL: jdbc:postgresql://postgres-dealership:5432/dealership_db
+      DB_USER: dealership_user
+      DB_PASSWORD: dealership_pass
+    depends_on:
+      - postgres-dealership
+    networks:
+      - apisix-gateway
+
+  # =========================
+  # Swagger-UI
+  # =========================
+#  swagger-ui:
+#    image: swaggerapi/swagger-ui:latest
+#    container_name: swagger-ui
+#    volumes:
+#      - ./swagger-config.yaml:/usr/share/nginx/html/swagger-config.yaml
+#    environment:
+#      SWAGGER_CONFIG_URL: /usr/share/nginx/html/swagger-config.yaml
+#      BASE_URL: "/docs/"
+#    ports:
+#      - "8081:8080"
+#    networks:
+#      - apisix-gateway
+
+  # =========================
+  # OpenAPI Merge port 3000
+  # =========================
+  openapi-merge:
+    image: node:20-alpine
+    container_name: openapi-merge
+    working_dir: /app
+    volumes:
+      - ./merge-openapi.js:/app/merge-openapi.js
+    command: [ "node", "merge-openapi.js" ]
+    networks:
+      - apisix-gateway
+    depends_on:
+      - library-service
+      - dealership-service
